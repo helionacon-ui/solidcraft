@@ -15,7 +15,9 @@ android {
         // Android 8: every Galaxy A and Tab still updated, the A54 (Android 13+) and the
         // Tab S9 FE (Android 13+) included.
         minSdk = 26
-        targetSdk = 35
+        // 34, not 35: from 35 on, Android 15+ draws the app under the status and navigation bars
+        // (edge to edge), and the app's own top and bottom panels end up behind them.
+        targetSdk = 34
         versionCode = versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts[2]
         versionName = launcherVersion
         // The processors (ARM64 for both target devices, x86_64 for the emulator) are set by the

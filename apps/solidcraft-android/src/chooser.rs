@@ -45,8 +45,41 @@ impl Request {
 pub const SHARED_STORAGE: &str = "/storage/emulated/0";
 const PLACES: [&str; 6] = ["Download", "Documents", "Pictures", "DCIM", "Movies", "Music"];
 
+/// The chooser's own words, in Spanish on a Spanish device, else English.
+fn t(key: &'static str) -> &'static str {
+    use std::sync::OnceLock;
+    static SPANISH: OnceLock<bool> = OnceLock::new();
+    let es = *SPANISH.get_or_init(|| crate::storage::language() == "es");
+    if !es {
+        return key;
+    }
+    match key {
+        "Open" => "Abrir",
+        "Open files" => "Abrir archivos",
+        "Choose a folder" => "Elegir carpeta",
+        "Save as" => "Guardar como",
+        "Up" => "Subir",
+        "Name" => "Nombre",
+        "Cancel" => "Cancelar",
+        "Choose this folder" => "Elegir esta carpeta",
+        "Save" => "Guardar",
+        "Allow access" => "Dar acceso",
+        "This app can't open your files yet. Allow \"All files access\" so it can read and save them anywhere." => {
+            "Esta app aún no puede abrir tus archivos. Activa \"Acceso a todos los archivos\" para que pueda leerlos y guardarlos en cualquier carpeta."
+        }
+        "This folder can't be read" => "No se puede leer esta carpeta",
+        "Nothing here this app can open." => "Aquí no hay nada que esta app pueda abrir.",
+        other => other,
+    }
+}
+
 struct Open {
     request: Request,
+    /// Whether every file can be read and written (checked when a folder is listed).
+    granted: bool,
+    /// When the folder was last listed: it is listed again every few seconds while access is
+    /// missing, so a grant made in Settings shows at once on return.
+    listed: std::time::Instant,
     answer: Sender<Vec<PathBuf>>,
     folder: PathBuf,
     entries: Vec<(String, bool)>,
@@ -132,7 +165,7 @@ impl Chooser {
             .or_else(|| lock(&self.last).clone())
             .unwrap_or_else(|| PathBuf::from(SHARED_STORAGE));
         let name = request.file_name.clone().unwrap_or_default();
-        let mut next = Open { request, answer, folder, entries: Vec::new(), error: None, selected: Vec::new(), name };
+        let mut next = Open { request, granted: true, listed: std::time::Instant::now(), answer, folder, entries: Vec::new(), error: None, selected: Vec::new(), name };
         refresh(&mut next);
         *open = Some(next);
     }
@@ -143,14 +176,20 @@ impl Chooser {
         self.start_next();
         let mut open = lock(&self.open);
         let Some(state) = open.as_mut() else { return };
+        if !state.granted && state.listed.elapsed() > std::time::Duration::from_secs(2) {
+            refresh(state);
+        }
+        if !state.granted {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
         let mut done: Option<Vec<PathBuf>> = None;
         let screen = ctx.content_rect();
         let title = state.request.title.clone().unwrap_or_else(|| {
             match state.request.kind {
-                Kind::File => "Open",
-                Kind::Files => "Open files",
-                Kind::Folder => "Choose a folder",
-                Kind::Save => "Save as",
+                Kind::File => t("Open"),
+                Kind::Files => t("Open files"),
+                Kind::Folder => t("Choose a folder"),
+                Kind::Save => t("Save as"),
             }
             .to_owned()
         });
@@ -169,7 +208,7 @@ impl Chooser {
             ui.separator();
             ui.horizontal(|ui| {
                 let up = state.folder.parent().map(Path::to_path_buf).filter(|p| p.starts_with(SHARED_STORAGE));
-                if ui.add_enabled(up.is_some(), egui::Button::new("⬆")).on_hover_text("Up").clicked()
+                if ui.add_enabled(up.is_some(), egui::Button::new("⬆")).on_hover_text(t("Up")).clicked()
                     && let Some(up) = up
                 {
                     state.folder = up;
@@ -177,8 +216,16 @@ impl Chooser {
                 }
                 ui.label(state.folder.strip_prefix(SHARED_STORAGE).map_or_else(|_| state.folder.display().to_string(), |p| format!("/{}", p.display())));
             });
+            if !state.granted {
+                ui.colored_label(ui.visuals().warn_fg_color, t("This app can't open your files yet. Allow \"All files access\" so it can read and save them anywhere."));
+                if ui.add(egui::Button::new(t("Allow access")).min_size(egui::vec2(160.0, 44.0))).clicked() {
+                    crate::storage::ask_for_all_files_access();
+                }
+            }
             if let Some(error) = &state.error {
-                ui.colored_label(ui.visuals().error_fg_color, format!("This folder can't be read: {error}. Allow \"All files access\" for this app in Settings › Apps."));
+                ui.colored_label(ui.visuals().error_fg_color, format!("{}: {error}", t("This folder can't be read")));
+            } else if state.entries.is_empty() {
+                ui.label(t("Nothing here this app can open."));
             }
             let list_height = (screen.height() * 0.55).max(200.0);
             let mut go_into = None;
@@ -208,22 +255,22 @@ impl Chooser {
             }
             if state.request.kind == Kind::Save {
                 ui.horizontal(|ui| {
-                    ui.label("Name");
+                    ui.label(t("Name"));
                     ui.add(egui::TextEdit::singleline(&mut state.name).desired_width(f32::INFINITY));
                 });
             }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.add_sized([110.0, 44.0], egui::Button::new("Cancel")).clicked() {
+                if ui.add_sized([110.0, 44.0], egui::Button::new(t("Cancel"))).clicked() {
                     done = Some(Vec::new());
                 }
                 let (label, ready, paths) = match state.request.kind {
-                    Kind::Folder => ("Choose this folder", true, vec![state.folder.clone()]),
+                    Kind::Folder => (t("Choose this folder"), true, vec![state.folder.clone()]),
                     Kind::Save => {
                         let name = with_extension(state.name.trim(), &state.request.extensions);
-                        ("Save", !state.name.trim().is_empty(), vec![state.folder.join(name)])
+                        (t("Save"), !state.name.trim().is_empty(), vec![state.folder.join(name)])
                     }
-                    _ => ("Open", !state.selected.is_empty(), state.selected.iter().map(|n| state.folder.join(n)).collect()),
+                    _ => (t("Open"), !state.selected.is_empty(), state.selected.iter().map(|n| state.folder.join(n)).collect()),
                 };
                 if ui.add_enabled(ready, egui::Button::new(label).min_size(egui::vec2(140.0, 44.0))).clicked() {
                     done = Some(paths);
@@ -246,6 +293,8 @@ impl Chooser {
 }
 
 fn refresh(state: &mut Open) {
+    state.granted = crate::storage::has_all_files_access();
+    state.listed = std::time::Instant::now();
     let files_too = state.request.kind != Kind::Folder;
     match list(&state.folder, &state.request.extensions, files_too) {
         Ok(entries) => {

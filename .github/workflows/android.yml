@@ -1,0 +1,88 @@
+name: Android
+
+# SolidCraft for Android: the APKs (solidcraft-<version>-android-aarch64.apk for phones and tablets,
+# -x86_64 for the emulator). Every push to `android` builds them; the GitHub release
+# `android-<version>` (marked latest, so the ArtCraft Launcher for Android finds it) is published
+# from a push to `android` when its version has no release yet, and from a tag `android-v*`.
+on:
+  push:
+    branches: [android]
+    tags: ['android-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  apk:
+    name: APK (arm64-v8a, x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Android targets for the repository's own toolchain (rust-toolchain.toml, if any)
+        run: rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-apk
+          cache-on-failure: true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y imagemagick cmake ninja-build
+      - name: NDK
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - name: Build
+        run: packaging/android/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solidcraft-android
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS-android.txt
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    needs: apk
+    if: github.ref == 'refs/heads/android' || startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: solidcraft-android
+          path: dist
+      - name: Release android-<version>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="$(ls dist/*-android-aarch64.apk | sed -E 's/.*-([0-9][^-]*(-[a-z0-9.]+)?)-android-aarch64\.apk/\1/')"
+          tag="android-$version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.apk dist/SHA256SUMS-android.txt --clobber
+          else
+            gh release create "$tag" dist/*.apk dist/SHA256SUMS-android.txt --target "$GITHUB_SHA" \
+              --title "SolidCraft $version for Android" --latest \
+              --notes "Android build of SolidCraft $version for phones and tablets (ARM64; x86_64 for the emulator). Signed with a debug key: uninstall an earlier build before installing one signed with another key."
+          fi

@@ -133,7 +133,6 @@ quote = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Our own window painter's frame hook, which the blur draws through (tests paint as it does).
 solidcraft-window-gpu = { workspace = true }
-arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 fontdb = { workspace = true }
 # Waits for wgpu error scopes when a plugin background effect is built.
 pollster = { workspace = true }
@@ -173,3 +172,7 @@ path = "tests/integration.rs"
 name = "ui_modules"
 harness = false
 required-features = ["bench-support"]
+
+# arboard has no Android backend: there the clipboard is egui's own (see the `target_os = "android"` paths).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }

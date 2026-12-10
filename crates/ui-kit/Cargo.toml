@@ -44,7 +44,6 @@ image = { workspace = true, optional = true }
 # The blur's frame hook in our own window painter, and drawing a run of a frame (`render_run`).
 solidcraft-window-gpu = { workspace = true }
 # Text fields' context menu reads the system clipboard.
-arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The macOS menu bar (window_chrome::native_menu; MIT OR Apache-2.0, already in the tree through
@@ -57,3 +56,7 @@ egui = { workspace = true, features = ["lock_nesting_report"] }
 image = { workspace = true }
 # The gallery's coverage test reads the kit's sources; the Preferences ids test walks their string literals.
 syn = { workspace = true, features = ["visit"] }
+
+# arboard has no Android backend: there the clipboard is egui's own (see the `target_os = "android"` paths).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }

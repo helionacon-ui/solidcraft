@@ -1,0 +1,48 @@
+[package]
+name = "solidcraft-android"
+description = "SolidCraft for Android phones and tablets: the desktop app in a NativeActivity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# SolidCraft keeps unsafe code out of non-test code. Android needs it in this crate alone, in three
+# places: the `android_main` entry point (`#[unsafe(no_mangle)]`), setting HOME before any thread
+# starts, and taking the JavaVM and activity android-activity hands over (src/storage.rs). So this
+# crate denies it, and allows it on those items, each with a SAFETY comment.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "solidcraft_android"
+
+[features]
+# What the desktop app ships with (apps/solidcraft's defaults that apply on Android).
+default = ["solidcore", "raytrace-cpu", "bundled-render-library", "mesh-convert", "cadir"]
+solidcore = ["solidcraft-ui-egui/solidcore", "solidcraft-engine/solidcore"]
+raytrace-cpu = ["solidcraft-engine/raytrace-cpu"]
+bundled-render-library = ["solidcraft-engine/bundled-render-library"]
+mesh-convert = ["solidcraft-engine/mesh-convert"]
+cadir = ["solidcraft-engine/cadir"]
+
+[dependencies]
+solidcraft-ui-egui = { workspace = true }
+solidcraft-engine = { workspace = true }
+solidcraft-viewport-gpu = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "persistence", "links"] }
+log = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity", "rwh_06"] }
+android_logger = "0.15"
+jni = "0.21"
+ndk-context = "0.1"

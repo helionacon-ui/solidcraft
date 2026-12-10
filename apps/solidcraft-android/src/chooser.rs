@@ -142,8 +142,27 @@ pub fn with_extension(name: &str, extensions: &[String]) -> String {
 }
 
 impl Chooser {
-    /// Queues `request`; the chosen paths (empty when cancelled) arrive on `answer`.
+    /// Asks with Android's own file picker (the one other apps show), or, where it can't be
+    /// shown, queues `request` for the in-app chooser. The chosen paths (empty when cancelled)
+    /// arrive on `answer`.
     pub fn ask(&self, request: Request, answer: Sender<Vec<PathBuf>>) {
+        use crate::system_picker::Kind as System;
+        let kind = match request.kind {
+            Kind::File => System::File,
+            Kind::Files => System::Files,
+            Kind::Folder => System::Folder,
+            Kind::Save => System::Save,
+        };
+        let name = request.file_name.as_deref().map(|n| with_extension(n, &request.extensions));
+        if let Some(picked) = crate::system_picker::pick(kind, &request.extensions, name.as_deref()) {
+            let forward = answer.clone();
+            let spawned = std::thread::Builder::new().name("file-picker-answer".into()).spawn(move || {
+                let _ = forward.send(picked.recv().unwrap_or_default());
+            });
+            if spawned.is_ok() {
+                return;
+            }
+        }
         lock(&self.queue).push_back((request, answer));
     }
 

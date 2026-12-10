@@ -20,6 +20,7 @@ pub mod chooser;
 pub mod gestures;
 pub mod shell;
 pub mod storage;
+pub mod system_picker;
 
 use std::future::Future;
 use std::path::PathBuf;

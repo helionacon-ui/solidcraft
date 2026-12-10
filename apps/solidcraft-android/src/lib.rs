@@ -28,7 +28,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::task::{Context, Poll};
 
 use solidcraft_engine::Session;
-use solidcraft_ui_egui::file_picker::{FilePickerFuture, FilesPickerFuture, OpenFilter};
+use solidcraft_ui_egui::{FilePickerFuture, FilesPickerFuture, OpenFilter};
 use solidcraft_ui_egui::{Services, SolveApp};
 
 /// The 3D view's depth buffer, as the desktop's (`apps/solidcraft`), without a stencil: eframe's

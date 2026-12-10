@@ -37,7 +37,7 @@ solidcraft-ui-egui = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-viewport-gpu = { workspace = true }
 egui = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit", "persistence", "links"] }
+eframe = { workspace = true, features = ["default_fonts", "wgpu", "persistence", "links"] }
 log = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -46,3 +46,8 @@ winit = { version = "0.30", default-features = false, features = ["android-nativ
 android_logger = "0.15"
 jni = "0.21"
 ndk-context = "0.1"
+
+# eframe has accesskit on Android only with android-game-activity (a Java activity); the
+# NativeActivity build goes without it.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { workspace = true, features = ["accesskit"] }

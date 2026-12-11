@@ -17,6 +17,8 @@ pub enum FromActivity {
     TestPick,
     /// A saved working copy (by file name) could not be written back to its document.
     NotWrittenBack(String),
+    /// The app did not end normally last time; Android's report of it is in this file.
+    LastExit(PathBuf),
 }
 
 /// One event as `CraftActivity.poll` words it: a tag letter, then its text.
@@ -31,6 +33,7 @@ pub fn parse(event: &str) -> Option<FromActivity> {
         'P' => Some(FromActivity::TestPick),
         'O' if !rest.is_empty() => Some(FromActivity::Open(PathBuf::from(rest))),
         'W' if !rest.is_empty() => Some(FromActivity::NotWrittenBack(rest.to_owned())),
+        'X' if !rest.is_empty() => Some(FromActivity::LastExit(PathBuf::from(rest))),
         _ => None,
     }
 }
@@ -67,10 +70,32 @@ pub fn show_keyboard(show: bool) -> bool {
     }
 }
 
+/// Puts `text` on Android's clipboard. `false` when it couldn't.
+pub fn copy_text(text: &str) -> bool {
+    #[cfg(target_os = "android")]
+    return android::with_text("copyText", None, text).unwrap_or(false);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = text;
+        false
+    }
+}
+
+/// Opens Android's share sheet with `text`. `false` when it couldn't.
+pub fn share_text(subject: &str, text: &str) -> bool {
+    #[cfg(target_os = "android")]
+    return android::with_text("shareText", Some(subject), text).unwrap_or(false);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (subject, text);
+        false
+    }
+}
+
 #[cfg(target_os = "android")]
 mod android {
-    use jni::objects::{JObjectArray, JString, JValue};
     use jni::AttachGuard;
+    use jni::objects::{JObjectArray, JString, JValue};
 
     use crate::jvm::vm_and_activity;
 
@@ -99,6 +124,24 @@ mod android {
         Ok(events)
     }
 
+    /// Calls `method(String)` or, with a subject, `method(String, String)`, which answer a boolean.
+    pub(super) fn with_text(method: &str, subject: Option<&str>, text: &str) -> jni::errors::Result<bool> {
+        let (vm, activity) = vm_and_activity()?;
+        let mut env = vm.attach_current_thread()?;
+        let text = env.new_string(text)?;
+        let done = match subject {
+            Some(subject) => {
+                let subject = env.new_string(subject)?;
+                (|| {
+                    env.call_method(&activity, method, "(Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&subject), JValue::Object(&text)])?
+                        .z()
+                })()
+            }
+            None => (|| env.call_method(&activity, method, "(Ljava/lang/String;)Z", &[JValue::Object(&text)])?.z())(),
+        };
+        cleared(&mut env, done)
+    }
+
     pub(super) fn show_keyboard(show: bool) -> jni::errors::Result<bool> {
         let (vm, activity) = vm_and_activity()?;
         let mut env = vm.attach_current_thread()?;
@@ -115,9 +158,10 @@ mod tests {
     fn the_activity_words_become_events_and_anything_else_is_dropped() {
         assert_eq!(parse("Tñandú"), Some(FromActivity::Text("ñandú".into())));
         assert_eq!(parse("B"), Some(FromActivity::Backspace));
+        assert_eq!(parse("X/data/last-exit.txt"), Some(FromActivity::LastExit("/data/last-exit.txt".into())));
         assert_eq!(parse("E"), Some(FromActivity::Enter));
         assert_eq!(parse("O/storage/emulated/0/Download/a.pdf"), Some(FromActivity::Open("/storage/emulated/0/Download/a.pdf".into())));
-        for junk in ["", "T", "O", "Zzz"] {
+        for junk in ["", "T", "O", "X", "Zzz"] {
             assert_eq!(parse(junk), None, "{junk:?}");
         }
     }

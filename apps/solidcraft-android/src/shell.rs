@@ -44,6 +44,8 @@ pub struct AndroidShell<A> {
     pub on_test: Option<Box<dyn FnMut(&mut A, &egui::Context)>>,
     /// A document whose saved copy couldn't be written back, and when that was heard.
     notice: Option<(String, std::time::Instant)>,
+    /// How the app ended last time, when it crashed or hung: shown once, to copy or share.
+    last_exit: Option<String>,
 }
 
 impl<A: eframe::App> AndroidShell<A> {
@@ -61,6 +63,7 @@ impl<A: eframe::App> AndroidShell<A> {
             on_open: None,
             on_test: None,
             notice: None,
+            last_exit: None,
         }
     }
 
@@ -99,9 +102,8 @@ impl<A: eframe::App> AndroidShell<A> {
     /// Typed text and opened files from the activity, as this frame's input.
     fn activity_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         use crate::activity::FromActivity;
-        let key = |key| {
-            [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE })
-        };
+        let key =
+            |key| [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
         let mut opened = Vec::new();
         for event in crate::activity::poll() {
             match event {
@@ -114,6 +116,7 @@ impl<A: eframe::App> AndroidShell<A> {
                     None => test_pick(),
                 },
                 FromActivity::NotWrittenBack(name) => self.notice = Some((name, std::time::Instant::now())),
+                FromActivity::LastExit(path) => self.last_exit = last_exit_report(&path),
             }
         }
         if !opened.is_empty() {
@@ -155,11 +158,7 @@ impl<A: eframe::App> AndroidShell<A> {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         let es = crate::storage::language() == "es";
-                        ui.label(if es {
-                            "Esta app aún no puede abrir tus archivos."
-                        } else {
-                            "This app can't open your files yet."
-                        });
+                        ui.label(if es { "Esta app aún no puede abrir tus archivos." } else { "This app can't open your files yet." });
                         let label = if es { "Dar acceso" } else { "Allow access" };
                         if ui.add(egui::Button::new(label).min_size(egui::vec2(140.0, 44.0))).clicked() {
                             crate::storage::ask_for_all_files_access();
@@ -192,6 +191,69 @@ impl<A> AndroidShell<A> {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| ui.colored_label(ui.visuals().warn_fg_color, text));
             });
+    }
+}
+
+/// Android's report of the last exit in `path`, with the last panic Rust wrote beside it.
+fn last_exit_report(path: &std::path::Path) -> Option<String> {
+    let mut text = std::fs::read_to_string(path).ok()?;
+    if let Some(panic) = path.parent().and_then(|folder| crate::crash::last_report(folder, 32 * 1024)) {
+        text = format!("{panic}\n----\n{text}");
+    }
+    log::error!("last exit: {text}");
+    Some(text)
+}
+
+impl<A> AndroidShell<A> {
+    /// The last crash or hang, shown once: what to send so it can be fixed.
+    fn last_exit_window(&mut self, ctx: &egui::Context) {
+        let Some(text) = &self.last_exit else { return };
+        let es = crate::storage::language() == "es";
+        let (title, intro, copy, share, close) = if es {
+            (
+                "SolidCraft se cerró la última vez",
+                "Este informe dice dónde falló. Compártelo o cópialo y envíalo para que se pueda arreglar.",
+                "Copiar",
+                "Compartir",
+                "Cerrar",
+            )
+        } else {
+            (
+                "SolidCraft closed unexpectedly last time",
+                "This report says where it failed. Share or copy it and send it so it can be fixed.",
+                "Copy",
+                "Share",
+                "Close",
+            )
+        };
+        let mut keep = true;
+        let size = ctx.content_rect().size();
+        egui::Window::new(title)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::vec2((size.x - 32.0).min(640.0), (size.y * 0.6).max(160.0)))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                ui.label(intro);
+                ui.horizontal(|ui| {
+                    if ui.button(share).clicked() {
+                        crate::activity::share_text(title, text);
+                    }
+                    if ui.button(copy).clicked() {
+                        crate::activity::copy_text(text);
+                    }
+                    if ui.button(close).clicked() {
+                        keep = false;
+                    }
+                });
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(text.as_str()).monospace().small()).wrap());
+                });
+            });
+        if !keep {
+            self.last_exit = None;
+        }
     }
 }
 
@@ -238,11 +300,8 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
         let ppp = ctx.pixels_per_point();
-        let [left, top, right, bottom] = self
-            .platform
-            .content_rect()
-            .map(|r| adaptive::insets(r, [screen.width() * ppp, screen.height() * ppp], ppp))
-            .unwrap_or([0.0; 4]);
+        let [left, top, right, bottom] =
+            self.platform.content_rect().map(|r| adaptive::insets(r, [screen.width() * ppp, screen.height() * ppp], ppp)).unwrap_or([0.0; 4]);
         let inner = egui::Rect::from_min_max(screen.min + egui::vec2(left, top), screen.max - egui::vec2(right, bottom));
         ui.painter().rect_filled(screen, 0.0, ui.visuals().panel_fill);
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
@@ -255,6 +314,7 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
         }
         self.files_bar(&ctx);
         self.write_back_notice(&ctx);
+        self.last_exit_window(&ctx);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {

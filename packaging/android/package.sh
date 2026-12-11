@@ -22,9 +22,10 @@ echo "SolidCraft $version for Android ($profile)"
 rm -rf "$here/app/src/main/jniLibs"
 cargo_args=(--locked -p solidcraft-android --lib)
 [[ "$profile" == "release" ]] && cargo_args+=(--release)
-# SolidCraft builds for ARM64 only (every current phone and tablet): its UI crate takes about an
-# hour per processor on a CI runner, and two of them reach the job's time limit.
-(cd "$root" && cargo ndk --platform 26 -t arm64-v8a -o "$here/app/src/main/jniLibs" build "${cargo_args[@]}")
+# One processor per run (ANDROID_ABI, arm64-v8a by default): SolidCraft's UI crate takes about an
+# hour per processor on a CI runner, so the workflow builds each on its own runner.
+abi_wanted="${ANDROID_ABI:-arm64-v8a}"
+(cd "$root" && cargo ndk --platform 26 -t "$abi_wanted" -o "$here/app/src/main/jniLibs" build "${cargo_args[@]}")
 
 # 2. SolidCraft's icon at every Android density.
 for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
@@ -46,7 +47,7 @@ gradle_task="assembleRelease"
 [[ "$profile" != "release" ]] && gradle_task="assembleDebug"
 # The download of Gradle's own plugins is retried: the repositories sometimes refuse a runner.
 for attempt in 1 2 3; do
-    if (cd "$here" && gradle --no-daemon -PlauncherVersion="$version" -PbuildNumber="$build" ":app:$gradle_task"); then break; fi
+    if (cd "$here" && gradle --no-daemon -PlauncherVersion="$version" -PbuildNumber="$build" -Pabi="$abi_wanted" ":app:$gradle_task"); then break; fi
     [[ "$attempt" == 3 ]] && { echo "Gradle failed three times" >&2; exit 1; }
     echo "Gradle failed (attempt $attempt); trying again in a minute" >&2
     sleep 60
@@ -55,7 +56,8 @@ done
 # 4. Named as SolidCraft's other release files.
 mkdir -p "$dist"
 kind="$([[ "$profile" == "release" ]] && echo release || echo debug)"
-for pair in arm64-v8a:aarch64; do
+for pair in arm64-v8a:aarch64 x86_64:x86_64; do
+    [[ "${pair%%:*}" == "$abi_wanted" ]] || continue
     abi="${pair%%:*}"; arch="${pair##*:}"
     apk="$(ls "$here/app/build/outputs/apk/$kind/"*"$abi"*.apk | head -1)"
     cp "$apk" "$dist/solidcraft-$version-android-$arch.apk"

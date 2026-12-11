@@ -55,7 +55,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a")
+            include((project.findProperty("abi") as String?) ?: "arm64-v8a")
             isUniversalApk = false
         }
     }
@@ -64,6 +64,8 @@ android {
         jniLibs {
             // Extracted to disk as NativeActivity expects on every Android version it supports.
             useLegacyPackaging = true
+            // Function names stay in the library, so a crash report names where it failed.
+            keepDebugSymbols += "**/*.so"
         }
     }
 }

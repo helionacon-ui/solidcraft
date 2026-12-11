@@ -22,9 +22,13 @@ env:
 
 jobs:
   apk:
-    name: APK (arm64-v8a, x86_64)
+    name: APK (${{ matrix.abi }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -34,7 +38,7 @@ jobs:
         run: rustup target add aarch64-linux-android x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android-apk
+          key: android-apk-${{ matrix.abi }}
           cache-on-failure: true
       - uses: taiki-e/install-action@v2
         with:
@@ -59,13 +63,13 @@ jobs:
       - name: NDK
         run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
       - name: Build
+        env:
+          ANDROID_ABI: ${{ matrix.abi }}
         run: packaging/android/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: solidcraft-android
-          path: |
-            dist/*.apk
-            dist/SHA256SUMS-android.txt
+          name: solidcraft-android-${{ matrix.abi }}
+          path: dist/*.apk
           if-no-files-found: error
 
   release:
@@ -78,8 +82,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: solidcraft-android
+          pattern: solidcraft-android-*
+          merge-multiple: true
           path: dist
+      - name: Checksums
+        run: cd dist && sha256sum *.apk > SHA256SUMS-android.txt
       - name: Release android-<version>
         env:
           GH_TOKEN: ${{ github.token }}

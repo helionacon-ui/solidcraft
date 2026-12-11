@@ -1,10 +1,16 @@
 package com.craft.android;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.app.NativeActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.SharedPreferences;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.FileObserver;
@@ -25,6 +31,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -70,6 +77,7 @@ public class CraftActivity extends NativeActivity {
         }
         opened(getIntent());
         new Thread(this::tidyCache, "tidy-cache").start();
+        new Thread(this::lastExit, "last-exit").start();
     }
 
     @Override
@@ -93,6 +101,103 @@ public class CraftActivity extends NativeActivity {
         synchronized (events) {
             events.add(event);
         }
+    }
+
+    /**
+     * How the app ended last time, when it did not end normally (a crash in Rust or Java, a crash
+     * in native code such as a graphics driver, a hang, the system freeing memory): Android
+     * records it (Android 11+), so the report, with its stack trace, is written to
+     * last-exit.txt in the app's own shared folder and the app is told with "X<path>".
+     * Each exit is reported once.
+     */
+    private void lastExit() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            List<ApplicationExitInfo> exits = am.getHistoricalProcessExitReasons(getPackageName(), 0, 1);
+            if (exits == null || exits.isEmpty()) return;
+            ApplicationExitInfo exit = exits.get(0);
+            SharedPreferences seen = getSharedPreferences("craft", MODE_PRIVATE);
+            if (exit.getTimestamp() <= seen.getLong("lastExitSeen", 0)) return;
+            seen.edit().putLong("lastExitSeen", exit.getTimestamp()).apply();
+            int reason = exit.getReason();
+            boolean normal = reason == ApplicationExitInfo.REASON_USER_REQUESTED
+                    || reason == ApplicationExitInfo.REASON_USER_STOPPED
+                    || reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED
+                    || reason == ApplicationExitInfo.REASON_OTHER
+                    || (reason == ApplicationExitInfo.REASON_EXIT_SELF && exit.getStatus() == 0);
+            if (normal) return;
+            StringBuilder text = new StringBuilder();
+            text.append(reasonName(reason)).append(" (status ").append(exit.getStatus()).append(")\n");
+            if (exit.getDescription() != null) text.append(exit.getDescription()).append('\n');
+            text.append("when: ").append(new java.util.Date(exit.getTimestamp())).append('\n');
+            text.append("memory: ").append(exit.getPss() / 1024).append(" MB pss, ")
+                    .append(exit.getRss() / 1024).append(" MB rss\n");
+            text.append("device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                    .append(", Android ").append(Build.VERSION.RELEASE).append('\n');
+            if (reason == ApplicationExitInfo.REASON_CRASH_NATIVE || reason == ApplicationExitInfo.REASON_ANR) {
+                try (InputStream trace = exit.getTraceInputStream()) {
+                    if (trace != null) text.append('\n').append(readSome(trace, 96 * 1024));
+                }
+            }
+            File folder = getExternalFilesDir(null);
+            if (folder == null) folder = getFilesDir();
+            File file = new File(folder, "last-exit.txt");
+            try (OutputStream out = new FileOutputStream(file)) {
+                out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            emit("X" + file.getAbsolutePath());
+        } catch (Exception e) {
+            // No report: the app starts as usual.
+        }
+    }
+
+    private static String reasonName(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_CRASH: return "crash (Java)";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "crash (native)";
+            case ApplicationExitInfo.REASON_ANR: return "not responding";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "closed for low memory";
+            case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "too much CPU or memory";
+            case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "failed to start";
+            case ApplicationExitInfo.REASON_SIGNALED: return "killed by a signal";
+            case ApplicationExitInfo.REASON_EXIT_SELF: return "exited with an error";
+            default: return "reason " + reason;
+        }
+    }
+
+    /** At most `limit` bytes of `in`, as text. Native traces can be large. */
+    private static String readSome(InputStream in, int limit) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while (out.size() < limit && (n = in.read(buffer)) > 0) out.write(buffer, 0, Math.min(n, limit - out.size()));
+        return out.toString("UTF-8");
+    }
+
+    /** Puts `text` on Android's clipboard, so it can be pasted in another app. */
+    public boolean copyText(final String text) {
+        runOnUiThread(() -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("SolidCraft", text));
+        });
+        return true;
+    }
+
+    /** Opens Android's share sheet with `text` (mail, messages, notes…). */
+    public boolean shareText(final String subject, final String text) {
+        runOnUiThread(() -> {
+            try {
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType("text/plain");
+                send.putExtra(Intent.EXTRA_SUBJECT, subject);
+                send.putExtra(Intent.EXTRA_TEXT, text);
+                startActivity(Intent.createChooser(send, subject));
+            } catch (Exception e) {
+                // Nothing to share with.
+            }
+        });
+        return true;
     }
 
     /** Shows or hides the on-screen keyboard. False when this activity can't (no keyboard view). */

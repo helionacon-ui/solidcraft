@@ -30,6 +30,8 @@ pub struct AndroidShell<A> {
     platform: Box<dyn Platform>,
     layout: Option<adaptive::Layout>,
     keyboard_shown: bool,
+    /// A text field had focus in the last frame drawn.
+    text_focused: bool,
     gestures: crate::gestures::Gestures,
     /// Whether the device's files can be read, and when that was last asked.
     files: (bool, Option<std::time::Instant>),
@@ -52,6 +54,7 @@ impl<A: eframe::App> AndroidShell<A> {
             platform,
             layout: None,
             keyboard_shown: false,
+            text_focused: false,
             gestures: crate::gestures::Gestures::default(),
             files: (true, None),
             asked: false,
@@ -76,7 +79,9 @@ impl<A: eframe::App> AndroidShell<A> {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
-        let wants = ctx.egui_wants_keyboard_input();
+        // Only for a text field (egui asks for text input then), not for any focused widget: a
+        // tapped button has focus too, and the keyboard would rise over half the screen.
+        let wants = self.text_focused;
         if wants != self.keyboard_shown {
             // The activity's own keyboard call (it also hears committed text); NativeActivity's
             // where that isn't there.
@@ -244,6 +249,7 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
             ui.set_clip_rect(inner);
             self.app.ui(ui, frame);
         });
+        self.text_focused = ctx.output(|o| o.ime.is_some());
         if let Some(chooser) = &self.chooser {
             chooser.show(&ctx);
         }

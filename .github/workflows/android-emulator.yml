@@ -13,6 +13,12 @@ on:
       taps:
         description: 'Taps in the app ("x,y x,y"), instead of the test request'
         default: ''
+      profile:
+        description: 'Emulated device (pixel_6 phone, pixel_tablet tablet)'
+        default: 'pixel_6'
+      only_taps:
+        description: 'Only the taps, then the log (no file pick)'
+        default: ''
       pre:
         description: 'Taps before the test request ("x,y x,y")'
         default: ''
@@ -49,6 +55,6 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          profile: pixel_6
+          profile: ${{ inputs.profile || 'pixel_6' }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft
+          script: ONLY_TAPS="${{ inputs.only_taps }}" PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft

@@ -75,6 +75,14 @@ if [[ -n "${UI_TAPS:-}" ]]; then
         elif [[ "$tap" == k:* ]]; then adb shell input keycombination $(echo "${tap#k:}" | tr '+' ' '); else adb shell input tap "${tap%,*}" "${tap#*,}"; fi
         sleep 5; wait_dialogs; front; shot "tap-$n"
     done
+    if [[ -n "${ONLY_TAPS:-}" ]]; then
+        # Only the taps: then how the app is (still running or not) and its log, crashes first.
+        sleep 6; shot final
+        adb shell pidof "$pkg" >/dev/null && echo "== the app is still running" || echo "== the app is NOT running"
+        echo "== crash log"; adb logcat -d -b crash | tail -120
+        echo "== log"; adb logcat -d -v brief | grep -iE "$tag|solidcraft|AndroidRuntime|FATAL|DEBUG   |libc    |craft\.android|RustStdoutStderr|GPU" | tail -200
+        exit 0
+    fi
 else
 # PRE_TAPS="x,y x,y": taps that clear what is in front at first start (a notice, the tour), before the request.
 n=0

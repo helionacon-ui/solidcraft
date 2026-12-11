@@ -97,6 +97,8 @@ pub struct Chooser {
     queue: Arc<Mutex<VecDeque<Waiting>>>,
     open: Arc<Mutex<Option<Open>>>,
     last: Arc<Mutex<Option<PathBuf>>>,
+    /// Why the system picker didn't open, when it didn't.
+    why_in_app: Arc<Mutex<Option<String>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -154,14 +156,18 @@ impl Chooser {
             Kind::Save => System::Save,
         };
         let name = request.file_name.as_deref().map(|n| with_extension(n, &request.extensions));
-        if let Some(picked) = crate::system_picker::pick(kind, &request.extensions, name.as_deref()) {
-            let forward = answer.clone();
-            let spawned = std::thread::Builder::new().name("file-picker-answer".into()).spawn(move || {
-                let _ = forward.send(picked.recv().unwrap_or_default());
-            });
-            if spawned.is_ok() {
-                return;
+        match crate::system_picker::pick(kind, &request.extensions, name.as_deref()) {
+            Ok(picked) => {
+                let forward = answer.clone();
+                let spawned = std::thread::Builder::new().name("file-picker-answer".into()).spawn(move || {
+                    let _ = forward.send(picked.recv().unwrap_or_default());
+                });
+                if spawned.is_ok() {
+                    return;
+                }
             }
+            // Shown in the in-app chooser, so a report of it says what went wrong.
+            Err(why) => *lock(&self.why_in_app) = Some(why),
         }
         lock(&self.queue).push_back((request, answer));
     }
@@ -235,6 +241,9 @@ impl Chooser {
                 }
                 ui.label(state.folder.strip_prefix(SHARED_STORAGE).map_or_else(|_| state.folder.display().to_string(), |p| format!("/{}", p.display())));
             });
+            if let Some(why) = lock(&self.why_in_app).as_deref() {
+                ui.weak(why);
+            }
             if !state.granted {
                 ui.colored_label(ui.visuals().warn_fg_color, t("This app can't open your files yet. Allow \"All files access\" so it can read and save them anywhere."));
                 if ui.add(egui::Button::new(t("Allow access")).min_size(egui::vec2(160.0, 44.0))).clicked() {

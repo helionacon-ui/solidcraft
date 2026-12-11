@@ -7,6 +7,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.FileObserver;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -20,6 +21,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -43,8 +45,9 @@ import java.util.Map;
  *
  * Rust calls {@link #pick} (any thread) and polls {@link #take} until the answer is there. Each
  * answer is a list of plain paths the app reads and writes with its own code: the file's real
- * path where it lives in the device's storage (so Save writes it in place), else a copy in the
- * app's cache (a file from Drive or another app). An empty list is a cancel.
+ * path where the app can use it there, else a working copy in the app's cache that is written
+ * back to the chosen document every time the app saves it ({@link #mirror}). So opening and
+ * saving need no storage permission at all. An empty list is a cancel.
  */
 public class CraftActivity extends NativeActivity {
     /** What {@link #pick} asks for. */
@@ -176,12 +179,12 @@ public class CraftActivity extends NativeActivity {
         }, "open-with").start();
     }
 
-    /** Copies of picked files older than two weeks are deleted, so the cache doesn't only grow. */
+    /** Copies of picked files older than two months are deleted, so they don't only pile up. */
     private void tidyCache() {
         try {
-            File[] old = new File(getCacheDir(), "picked").listFiles();
+            File[] old = new File(getFilesDir(), "picked").listFiles();
             if (old == null) return;
-            long cutoff = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000;
+            long cutoff = System.currentTimeMillis() - 60L * 24 * 60 * 60 * 1000;
             for (File dir : old) {
                 if (dir.lastModified() >= cutoff) continue;
                 File[] inside = dir.listFiles();
@@ -272,14 +275,60 @@ public class CraftActivity extends NativeActivity {
         }
         for (Uri uri : uris) {
             String path = realPath(uri);
-            if (path != null && (kind == SAVE ? new File(path).getParentFile() != null : new File(path).canRead())) {
+            if (path != null && (kind == SAVE ? writable(path) : new File(path).canRead())) {
                 out.add(path);
-            } else if (kind != SAVE) {
+            } else if (kind == SAVE) {
+                // Written in the cache, and from there into the document the person created.
+                File target = cacheFile(uri);
+                if (target != null) {
+                    mirror(target, uri);
+                    out.add(target.getPath());
+                }
+            } else {
                 String copy = copyToCache(uri);
-                if (copy != null) out.add(copy);
+                if (copy != null) {
+                    mirror(new File(copy), uri);
+                    out.add(copy);
+                }
             }
         }
         return out.toArray(new String[0]);
+    }
+
+    /** Whether the app can write the existing file at {@code path} (it is opened to append nothing). */
+    private static boolean writable(String path) {
+        try (OutputStream probe = new FileOutputStream(path, true)) {
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private final List<FileObserver> mirrors = new ArrayList<>();
+
+    /** From now on, each time the app finishes writing {@code file}, its bytes go into {@code uri}. */
+    private void mirror(final File file, final Uri uri) {
+        final File dir = file.getParentFile();
+        if (dir == null) return;
+        final String name = file.getName();
+        // CLOSE_WRITE: written in place. MOVED_TO: written beside and renamed over (atomic saves).
+        FileObserver observer = new FileObserver(dir.getPath(), FileObserver.CLOSE_WRITE | FileObserver.MOVED_TO) {
+            @Override
+            public void onEvent(int event, String path) {
+                if (!name.equals(path)) return;
+                try (InputStream in = new FileInputStream(file); OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) return;
+                    byte[] buffer = new byte[1 << 16];
+                    for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                } catch (Exception e) {
+                    post("W" + name); // The app is told the document could not be written back.
+                }
+            }
+        };
+        observer.startWatching();
+        synchronized (mirrors) {
+            mirrors.add(observer);
+        }
     }
 
     /** {@code primary:Download/a.pdf} → /storage/emulated/0/Download/a.pdf; a card's id → /storage/<id>/… */
@@ -328,15 +377,8 @@ public class CraftActivity extends NativeActivity {
 
     /** A copy of the file in the app's cache, under its own name. */
     private String copyToCache(Uri uri) {
-        String name = "file";
-        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).replace('/', '_');
-        } catch (Exception ignored) {
-            // keep "file"
-        }
-        File dir = new File(getCacheDir(), "picked/" + System.nanoTime());
-        if (!dir.mkdirs()) return null;
-        File target = new File(dir, name);
+        File target = cacheFile(uri);
+        if (target == null) return null;
         try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(target)) {
             if (in == null) return null;
             byte[] buffer = new byte[1 << 16];
@@ -345,6 +387,18 @@ public class CraftActivity extends NativeActivity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Where the document's working copy goes: a folder of its own in the cache, its own name. */
+    private File cacheFile(Uri uri) {
+        String name = "file";
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0).replace('/', '_');
+        } catch (Exception ignored) {
+            // keep "file"
+        }
+        File dir = new File(getFilesDir(), "picked/" + System.nanoTime());
+        return dir.mkdirs() ? new File(dir, name) : null;
     }
 
     private static String extensionOf(String name) {

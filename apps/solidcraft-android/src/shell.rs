@@ -37,6 +37,8 @@ pub struct AndroidShell<A> {
     asked: bool,
     /// Where files another app opens with this one go ("Open with"); dropped when unset.
     pub on_open: Option<Box<dyn FnMut(Vec<std::path::PathBuf>)>>,
+    /// A document whose saved copy couldn't be written back, and when that was heard.
+    notice: Option<(String, std::time::Instant)>,
 }
 
 impl<A: eframe::App> AndroidShell<A> {
@@ -51,6 +53,7 @@ impl<A: eframe::App> AndroidShell<A> {
             files: (true, None),
             asked: false,
             on_open: None,
+            notice: None,
         }
     }
 
@@ -97,6 +100,7 @@ impl<A: eframe::App> AndroidShell<A> {
                 FromActivity::Backspace => raw.events.extend(key(egui::Key::Backspace)),
                 FromActivity::Enter => raw.events.extend(key(egui::Key::Enter)),
                 FromActivity::Open(path) => opened.push(path),
+                FromActivity::NotWrittenBack(name) => self.notice = Some((name, std::time::Instant::now())),
             }
         }
         if !opened.is_empty() {
@@ -108,7 +112,16 @@ impl<A: eframe::App> AndroidShell<A> {
     }
 
     /// A bar along the bottom while the device's files can't be read, with the button that asks.
+    /// Not with `CraftActivity`: files then open and save through Android's own picker, which
+    /// needs no permission; only photos and videos are asked for, once, so they are read in place.
     fn files_bar(&mut self, ctx: &egui::Context) {
+        if crate::activity::present() {
+            if !self.asked {
+                self.asked = true;
+                crate::storage::ask_for_media();
+            }
+            return;
+        }
         let due = self.files.1.is_none_or(|at| at.elapsed() > std::time::Duration::from_secs(3));
         if due {
             self.files = (crate::storage::has_all_files_access(), Some(std::time::Instant::now()));
@@ -141,6 +154,30 @@ impl<A: eframe::App> AndroidShell<A> {
                         }
                     });
                 });
+            });
+    }
+}
+
+impl<A> AndroidShell<A> {
+    /// Says, for a while, that a saved document didn't reach where it was opened from.
+    fn write_back_notice(&mut self, ctx: &egui::Context) {
+        let Some((name, at)) = &self.notice else { return };
+        if at.elapsed() > std::time::Duration::from_secs(12) {
+            self.notice = None;
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let es = crate::storage::language() == "es";
+        let text = if es {
+            format!("No se pudo guardar «{name}» en su ubicación original. Usa «Guardar como».")
+        } else {
+            format!("\"{name}\" couldn't be saved back where it was opened from. Use Save As.")
+        };
+        egui::Area::new(egui::Id::unique("android-write-back"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 48.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| ui.colored_label(ui.visuals().warn_fg_color, text));
             });
     }
 }
@@ -182,6 +219,7 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
             chooser.show(&ctx);
         }
         self.files_bar(&ctx);
+        self.write_back_notice(&ctx);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {

@@ -24,6 +24,15 @@ pub fn ask_for_all_files_access() {
     }
 }
 
+/// Asks only for photos, videos and audio (the usual permission dialog; Android 13+), so a picked
+/// photo is read where it is instead of copied. Nothing is asked where that permission isn't.
+pub fn ask_for_media() {
+    #[cfg(target_os = "android")]
+    if let Err(e) = android::ask_media() {
+        log::warn!("couldn't ask for access to photos and videos: {e}");
+    }
+}
+
 /// Whether every file in shared storage can be read and written. `true` off Android.
 pub fn has_all_files_access() -> bool {
     #[cfg(target_os = "android")]
@@ -108,6 +117,17 @@ mod android {
         }
         env.call_method(activity, "requestPermissions", "([Ljava/lang/String;I)V", &[JValue::Object(&wanted), JValue::Int(1)])?;
         Ok(())
+    }
+
+    pub(super) fn ask_media() -> jni::errors::Result<()> {
+        let (vm, activity) = vm_and_activity()?;
+        let mut env = vm.attach_current_thread()?;
+        if guarded(&mut env, sdk)? < ANDROID_13 {
+            return Ok(());
+        }
+        guarded(&mut env, |env| {
+            request(env, &activity, &["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_AUDIO"])
+        })
     }
 
     pub(super) fn ask() -> jni::errors::Result<()> {

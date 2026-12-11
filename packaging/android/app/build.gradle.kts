@@ -4,6 +4,7 @@ plugins {
 
 // SolidCraft's version, from the workspace Cargo.toml (package.sh passes it).
 val launcherVersion: String = (findProperty("launcherVersion") as String?) ?: "0.0.0"
+val buildNumber: Int = ((findProperty("buildNumber") as String?) ?: "0").toIntOrNull() ?: 0
 val versionParts = launcherVersion.split("-")[0].split(".").map { it.toIntOrNull() ?: 0 } + listOf(0, 0, 0)
 
 android {
@@ -18,8 +19,9 @@ android {
         // 34, not 35: from 35 on, Android 15+ draws the app under the status and navigation bars
         // (edge to edge), and the app's own top and bottom panels end up behind them.
         targetSdk = 34
-        versionCode = versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts[2]
-        versionName = launcherVersion
+        // Grows with every CI build, so a newer build installs over an older one.
+        versionCode = versionParts[0] * 100_000_000 + versionParts[1] * 1_000_000 + versionParts[2] * 10_000 + buildNumber
+        versionName = "$launcherVersion (build $buildNumber)"
         // The processors (ARM64 for both target devices, x86_64 for the emulator) are set by the
         // ABI splits below; AGP refuses ndk.abiFilters alongside them.
     }

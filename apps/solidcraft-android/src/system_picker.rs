@@ -17,31 +17,29 @@ pub enum Kind {
 }
 
 /// Opens the system picker. The chosen paths (empty when cancelled) arrive on the receiver.
-/// `None` where there is no system picker (off Android, or the activity couldn't show it): the
-/// caller falls back to the in-app chooser.
-pub fn pick(kind: Kind, extensions: &[String], name: Option<&str>) -> Option<Receiver<Vec<PathBuf>>> {
+/// `Err` says why there is no system picker (off Android, or the activity couldn't show it): the
+/// caller falls back to the in-app chooser and shows the reason.
+pub fn pick(kind: Kind, extensions: &[String], name: Option<&str>) -> Result<Receiver<Vec<PathBuf>>, String> {
     #[cfg(target_os = "android")]
     {
-        match android::start(kind, extensions, name) {
-            Ok(ticket) => {
-                let (tx, rx) = std::sync::mpsc::channel();
-                let spawned = std::thread::Builder::new().name("system-file-picker".into()).spawn(move || {
-                    let paths = android::wait(ticket).unwrap_or_else(|e| {
-                        log::warn!("system file picker: {e}");
-                        Vec::new()
-                    });
-                    let _ = tx.send(paths.into_iter().map(PathBuf::from).collect());
+        let ticket = android::start(kind, extensions, name).map_err(|e| format!("Android's file picker didn't open: {e}"))?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("system-file-picker".into())
+            .spawn(move || {
+                let paths = android::wait(ticket).unwrap_or_else(|e| {
+                    log::warn!("system file picker: {e}");
+                    Vec::new()
                 });
-                return spawned.ok().map(|_| rx);
-            }
-            Err(e) => log::warn!("couldn't show the system file picker: {e}"),
-        }
-        None
+                let _ = tx.send(paths.into_iter().map(PathBuf::from).collect());
+            })
+            .map_err(|e| format!("couldn't wait for Android's file picker: {e}"))?;
+        Ok(rx)
     }
     #[cfg(not(target_os = "android"))]
     {
         let _ = (kind, extensions, name);
-        None
+        Err("no system file picker off Android".to_owned())
     }
 }
 

@@ -13,6 +13,8 @@ pub enum FromActivity {
     Enter,
     /// A file another app asked this one to open.
     Open(PathBuf),
+    /// A saved working copy (by file name) could not be written back to its document.
+    NotWrittenBack(String),
 }
 
 /// One event as `CraftActivity.poll` words it: a tag letter, then its text.
@@ -25,6 +27,7 @@ pub fn parse(event: &str) -> Option<FromActivity> {
         'B' => Some(FromActivity::Backspace),
         'E' => Some(FromActivity::Enter),
         'O' if !rest.is_empty() => Some(FromActivity::Open(PathBuf::from(rest))),
+        'W' if !rest.is_empty() => Some(FromActivity::NotWrittenBack(rest.to_owned())),
         _ => None,
     }
 }
@@ -32,9 +35,21 @@ pub fn parse(event: &str) -> Option<FromActivity> {
 /// What happened since the last call. Empty off Android.
 pub fn poll() -> Vec<FromActivity> {
     #[cfg(target_os = "android")]
-    return android::poll().unwrap_or_default().iter().filter_map(|e| parse(e)).collect();
+    return android::poll_raw().unwrap_or_default().iter().filter_map(|e| parse(e)).collect();
     #[cfg(not(target_os = "android"))]
     Vec::new()
+}
+
+/// Whether the app runs in `CraftActivity` (so files open through Android's own picker and need
+/// no storage permission). Asked once.
+pub fn present() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        static PRESENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *PRESENT.get_or_init(|| android::poll_raw().is_ok())
+    }
+    #[cfg(not(target_os = "android"))]
+    false
 }
 
 /// Shows or hides the on-screen keyboard through the activity. `false` when it couldn't (the
@@ -73,7 +88,7 @@ mod android {
         result
     }
 
-    pub(super) fn poll() -> jni::errors::Result<Vec<String>> {
+    pub(super) fn poll_raw() -> jni::errors::Result<Vec<String>> {
         let (vm, activity) = vm_and_activity()?;
         let mut env = vm.attach_current_thread()?;
         let answer = (|| env.call_method(&activity, "poll", "()[Ljava/lang/String;", &[])?.l())();

@@ -8,8 +8,9 @@ apk="$1"; pkg="$2"; tag="$3"
 activity="$pkg/com.craft.android.CraftActivity"
 
 shot() {
-    adb exec-out screencap -p > /tmp/shot.png
-    convert /tmp/shot.png -resize "${SHOT_WIDTH:-400}x" -colors 64 /tmp/shot-small.png
+    # A screenshot that fails (the app just closed) must not stop the test before its log.
+    adb exec-out screencap -p > /tmp/shot.png || return 0
+    convert /tmp/shot.png -resize "${SHOT_WIDTH:-400}x" -colors 64 /tmp/shot-small.png || return 0
     echo "SHOT-BEGIN $1"; base64 -w0 /tmp/shot-small.png; echo; echo "SHOT-END $1"
 }
 front() { adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|ResumedActivity" | head -3; }
@@ -67,19 +68,23 @@ for _ in 1 2 3; do nodes | head -5; tap_text "Allow" || tap_text "Allow all" || 
 # (packaging/android/emulator-taps.txt holds them for a run started by a push.)
 [[ -z "${UI_TAPS:-}" && -f "$(dirname "$0")/emulator-taps.txt" ]] && UI_TAPS="$(cat "$(dirname "$0")/emulator-taps.txt")"
 if [[ -n "${UI_TAPS:-}" ]]; then
+    # Only the taps: the app's log streams into the job's log as it happens, so a crash that
+    # takes the emulator down with it is still in the log.
+    [[ -n "${ONLY_TAPS:-}" ]] && { adb logcat -c; adb logcat -v brief '*:W' 'SolidCraft:V' 'RustStdoutStderr:V' | sed 's/^/LIVE /' & }
     n=0
     for tap in $UI_TAPS; do
         n=$((n + 1))
         # "k:113+43" presses keys together (Ctrl+O); "x,y" taps.
         if [[ "$tap" == s:* ]]; then t="${tap#s:}"; adb shell input swipe "${t%,*}" "${t#*,}" "${t%,*}" "${t#*,}" 700   # a long press
         elif [[ "$tap" == k:* ]]; then adb shell input keycombination $(echo "${tap#k:}" | tr '+' ' '); else adb shell input tap "${tap%,*}" "${tap#*,}"; fi
-        sleep 5; wait_dialogs; front; shot "tap-$n"
+        sleep 5; wait_dialogs || true; front || true; shot "tap-$n"
+        if [[ -n "${ONLY_TAPS:-}" ]] && ! adb shell pidof "$pkg" >/dev/null; then echo "== the app closed after tap $n"; break; fi
     done
     if [[ -n "${ONLY_TAPS:-}" ]]; then
         # Only the taps: then how the app is (still running or not) and its log, crashes first.
         sleep 6; shot final
         adb shell pidof "$pkg" >/dev/null && echo "== the app is still running" || echo "== the app is NOT running"
-        echo "== crash log"; adb logcat -d -b crash | tail -120
+        echo "== crash log"; adb logcat -d -b crash | tail -200 || true
         echo "== log"; adb logcat -d -v brief | grep -iE "$tag|solidcraft|AndroidRuntime|FATAL|DEBUG   |libc    |craft\.android|RustStdoutStderr|GPU" | tail -200
         exit 0
     fi

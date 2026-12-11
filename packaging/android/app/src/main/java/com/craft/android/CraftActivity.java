@@ -1,13 +1,22 @@
 package com.craft.android;
 
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 
 import java.io.File;
@@ -20,8 +29,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The Craft app's NativeActivity, with the one thing NativeActivity can't do from Rust: show
- * Android's own file picker (Recent, Downloads, Drive, …) and hand back what was chosen.
+ * The Craft app's NativeActivity, with what NativeActivity can't do from Rust:
+ *
+ * <ul>
+ *   <li>show Android's own file picker (Recent, Downloads, Drive, …) and hand back what was chosen;
+ *   <li>the on-screen keyboard, with the text it commits (ñ, á, emoji: characters no key event
+ *       carries) handed to the app, and no full-screen editor when the phone is on its side;
+ *   <li>files another app opens with this one ("Open with"), handed over as paths.
+ * </ul>
+ *
+ * Rust polls {@link #poll} once a frame for what happened since: {@code T<text>} typed text,
+ * {@code B} a backspace, {@code E} Enter, {@code O<path>} a file to open.
  *
  * Rust calls {@link #pick} (any thread) and polls {@link #take} until the answer is there. Each
  * answer is a list of plain paths the app reads and writes with its own code: the file's real
@@ -35,6 +53,145 @@ public class CraftActivity extends NativeActivity {
     private final Map<Integer, String[]> answers = new HashMap<>();
     private final Map<Integer, Integer> kinds = new HashMap<>();
     private int next = 7000;
+    private final List<String> events = new ArrayList<>();
+    private View keyboardView;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        try {
+            keyboardView = new KeyboardView(this);
+            addContentView(keyboardView, new ViewGroup.LayoutParams(1, 1));
+        } catch (Exception e) {
+            keyboardView = null; // The app falls back to NativeActivity's own keyboard call.
+        }
+        opened(getIntent());
+        new Thread(this::tidyCache, "tidy-cache").start();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        opened(intent);
+    }
+
+    /** What happened since the last call (see the class comment), or null. */
+    public String[] poll() {
+        synchronized (events) {
+            if (events.isEmpty()) return null;
+            String[] out = events.toArray(new String[0]);
+            events.clear();
+            return out;
+        }
+    }
+
+    private void post(String event) {
+        synchronized (events) {
+            events.add(event);
+        }
+    }
+
+    /** Shows or hides the on-screen keyboard. False when this activity can't (no keyboard view). */
+    public boolean showKeyboard(final boolean show) {
+        if (keyboardView == null) return false;
+        runOnUiThread(() -> {
+            try {
+                InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (show) {
+                    keyboardView.requestFocus();
+                    imm.showSoftInput(keyboardView, 0);
+                } else {
+                    imm.hideSoftInputFromWindow(keyboardView.getWindowToken(), 0);
+                }
+            } catch (Exception ignored) {
+                // No keyboard service: nothing to show.
+            }
+        });
+        return true;
+    }
+
+    /**
+     * The view the keyboard types into. Its editor type is "none", so keyboards send plain key
+     * events where a key has one (they reach the app as before) and commit everything else as
+     * text, which is posted for {@link #poll}.
+     */
+    private final class KeyboardView extends View {
+        KeyboardView(Context context) {
+            super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo out) {
+            out.inputType = InputType.TYPE_NULL;
+            out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_NONE;
+            return new BaseInputConnection(this, false) {
+                @Override
+                public boolean commitText(CharSequence text, int newCursorPosition) {
+                    if (text == null) return true;
+                    StringBuilder run = new StringBuilder();
+                    for (int i = 0; i < text.length(); i++) {
+                        char c = text.charAt(i);
+                        if (c == '\n') {
+                            if (run.length() > 0) post("T" + run);
+                            run.setLength(0);
+                            post("E");
+                        } else {
+                            run.append(c);
+                        }
+                    }
+                    if (run.length() > 0) post("T" + run);
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingText(int before, int after) {
+                    for (int i = 0; i < Math.max(before, 1); i++) post("B");
+                    return true;
+                }
+            };
+        }
+    }
+
+    /** A file another app asked this one to open (VIEW, or SEND with one stream). */
+    private void opened(final Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        Uri found = null;
+        if (Intent.ACTION_VIEW.equals(action)) found = intent.getData();
+        else if (Intent.ACTION_SEND.equals(action)) found = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (found == null) return;
+        final Uri uri = found;
+        new Thread(() -> {
+            String path = realPath(uri);
+            if (path == null || !new File(path).canRead()) path = copyToCache(uri);
+            if (path != null) post("O" + path);
+        }, "open-with").start();
+    }
+
+    /** Copies of picked files older than two weeks are deleted, so the cache doesn't only grow. */
+    private void tidyCache() {
+        try {
+            File[] old = new File(getCacheDir(), "picked").listFiles();
+            if (old == null) return;
+            long cutoff = System.currentTimeMillis() - 14L * 24 * 60 * 60 * 1000;
+            for (File dir : old) {
+                if (dir.lastModified() >= cutoff) continue;
+                File[] inside = dir.listFiles();
+                if (inside != null) for (File f : inside) f.delete();
+                dir.delete();
+            }
+        } catch (Exception ignored) {
+            // Tidying is best effort.
+        }
+    }
 
     /** Opens the system picker; returns the ticket to {@link #take} its answer with. */
     public int pick(final int kind, final String[] extensions, final String name) {
@@ -138,23 +295,35 @@ public class CraftActivity extends NativeActivity {
     /** The file's path in the device's storage, when the picker's answer names one. */
     private String realPath(Uri uri) {
         try {
-            if (!DocumentsContract.isDocumentUri(this, uri)) return null;
+            if ("file".equals(uri.getScheme())) return uri.getPath();
+            if (!DocumentsContract.isDocumentUri(this, uri)) {
+                // A file manager's own address (content://media/…): its path, where it says.
+                return "media".equals(uri.getAuthority()) ? dataColumn(uri, null, null) : null;
+            }
             String authority = uri.getAuthority(), id = DocumentsContract.getDocumentId(uri);
             if ("com.android.externalstorage.documents".equals(authority)) return storagePath(id);
-            if ("com.android.providers.downloads.documents".equals(authority) && id.startsWith("raw:")) return id.substring(4);
+            if ("com.android.providers.downloads.documents".equals(authority)) {
+                if (id.startsWith("raw:")) return id.substring(4);
+                // Android 10+: Downloads lists files by their media id ("msf:123").
+                if (id.startsWith("msf:")) return dataColumn(MediaStore.Files.getContentUri("external"), "_id=?", new String[] {id.substring(4)});
+                return null;
+            }
             if ("com.android.providers.media.documents".equals(authority)) {
                 String[] parts = id.split(":");
-                if (parts.length == 2) {
-                    Uri files = MediaStore.Files.getContentUri("external");
-                    try (Cursor c = getContentResolver().query(files, new String[] {MediaStore.MediaColumns.DATA}, "_id=?", new String[] {parts[1]}, null)) {
-                        if (c != null && c.moveToFirst()) return c.getString(0);
-                    }
-                }
+                if (parts.length == 2) return dataColumn(MediaStore.Files.getContentUri("external"), "_id=?", new String[] {parts[1]});
             }
         } catch (Exception ignored) {
             // A provider that won't say: the file is copied instead.
         }
         return null;
+    }
+
+    private String dataColumn(Uri uri, String where, String[] args) {
+        try (Cursor c = getContentResolver().query(uri, new String[] {MediaStore.MediaColumns.DATA}, where, args, null)) {
+            return c != null && c.moveToFirst() ? c.getString(0) : null;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** A copy of the file in the app's cache, under its own name. */

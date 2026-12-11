@@ -6,7 +6,9 @@
 //!   app's sliders and canvases work as they do with a mouse.
 //! * Insets: the app is drawn inside the part the status and navigation bars leave free.
 //! * Back: Android's Back (and the back gesture) is Escape, which closes what the desktop closes.
-//! * Keyboard: the on-screen keyboard rises while a text field has focus.
+//! * Keyboard: the on-screen keyboard rises while a text field has focus, and the text it commits
+//!   (ñ, á, emoji: characters no key event carries) is typed into the app ([`crate::activity`]).
+//! * Open with: files another app hands over go to [`AndroidShell::on_open`].
 //! * Files: while the app can't read the device's files, a bar offers the button that asks.
 
 use crate::adaptive;
@@ -33,6 +35,8 @@ pub struct AndroidShell<A> {
     files: (bool, Option<std::time::Instant>),
     /// The permissions were asked for once, with the app on screen.
     asked: bool,
+    /// Where files another app opens with this one go ("Open with"); dropped when unset.
+    pub on_open: Option<Box<dyn FnMut(Vec<std::path::PathBuf>)>>,
 }
 
 impl<A: eframe::App> AndroidShell<A> {
@@ -46,6 +50,7 @@ impl<A: eframe::App> AndroidShell<A> {
             gestures: crate::gestures::Gestures::default(),
             files: (true, None),
             asked: false,
+            on_open: None,
         }
     }
 
@@ -66,8 +71,39 @@ impl<A: eframe::App> AndroidShell<A> {
     fn keyboard(&mut self, ctx: &egui::Context) {
         let wants = ctx.egui_wants_keyboard_input();
         if wants != self.keyboard_shown {
-            self.platform.soft_keyboard(wants);
+            // The activity's own keyboard call (it also hears committed text); NativeActivity's
+            // where that isn't there.
+            if !crate::activity::show_keyboard(wants) {
+                self.platform.soft_keyboard(wants);
+            }
             self.keyboard_shown = wants;
+        }
+        if wants {
+            // Committed text arrives without an input event to wake the frame loop.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// Typed text and opened files from the activity, as this frame's input.
+    fn activity_input(&mut self, raw: &mut egui::RawInput) {
+        use crate::activity::FromActivity;
+        let key = |key| {
+            [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE })
+        };
+        let mut opened = Vec::new();
+        for event in crate::activity::poll() {
+            match event {
+                FromActivity::Text(text) => raw.events.push(egui::Event::Text(text)),
+                FromActivity::Backspace => raw.events.extend(key(egui::Key::Backspace)),
+                FromActivity::Enter => raw.events.extend(key(egui::Key::Enter)),
+                FromActivity::Open(path) => opened.push(path),
+            }
+        }
+        if !opened.is_empty() {
+            match &mut self.on_open {
+                Some(open) => open(opened),
+                None => log::info!("no handler for files opened from another app: {opened:?}"),
+            }
         }
     }
 
@@ -151,6 +187,7 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.gestures.translate(raw_input);
         back_is_escape(raw_input);
+        self.activity_input(raw_input);
         self.app.raw_input_hook(ctx, raw_input);
     }
 

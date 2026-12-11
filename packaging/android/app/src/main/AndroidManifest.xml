@@ -43,12 +43,15 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:requestLegacyExternalStorage="true"
         android:networkSecurityConfig="@xml/network_security_config">
+        <!-- configChanges lists every change Android would otherwise restart the activity for
+             (dark mode, font size, language, a keyboard or DeX docked): the native app keeps
+             running through them instead of starting over and losing unsaved work. -->
         <activity
             android:name="com.craft.android.CraftActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|navigation">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|density|uiMode|navigation|fontScale|locale|layoutDirection|touchscreen|mcc|mnc|colorMode|fontWeightAdjustment">
             <meta-data android:name="android.app.lib_name" android:value="solidcraft_android" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

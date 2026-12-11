@@ -13,6 +13,8 @@ pub enum FromActivity {
     Enter,
     /// A file another app asked this one to open.
     Open(PathBuf),
+    /// The emulator test asks the app to open its file picker, as the app's own Open does.
+    TestPick,
     /// A saved working copy (by file name) could not be written back to its document.
     NotWrittenBack(String),
 }
@@ -26,6 +28,7 @@ pub fn parse(event: &str) -> Option<FromActivity> {
         'T' if !rest.is_empty() => Some(FromActivity::Text(rest.to_owned())),
         'B' => Some(FromActivity::Backspace),
         'E' => Some(FromActivity::Enter),
+        'P' => Some(FromActivity::TestPick),
         'O' if !rest.is_empty() => Some(FromActivity::Open(PathBuf::from(rest))),
         'W' if !rest.is_empty() => Some(FromActivity::NotWrittenBack(rest.to_owned())),
         _ => None,
@@ -66,20 +69,10 @@ pub fn show_keyboard(show: bool) -> bool {
 
 #[cfg(target_os = "android")]
 mod android {
-    use jni::objects::{JObject, JObjectArray, JString, JValue};
-    use jni::{AttachGuard, JavaVM};
+    use jni::objects::{JObjectArray, JString, JValue};
+    use jni::AttachGuard;
 
-    fn vm_and_activity() -> jni::errors::Result<(JavaVM, JObject<'static>)> {
-        let context = ndk_context::android_context();
-        #[allow(unsafe_code)]
-        // SAFETY: android-activity filled ndk_context with this process's JavaVM before android_main.
-        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }?;
-        #[allow(unsafe_code)]
-        // SAFETY: the context is the activity, a global reference android-activity keeps alive
-        // for the whole run, usable from any attached thread.
-        let activity = unsafe { JObject::from_raw(context.context().cast()) };
-        Ok((vm, activity))
-    }
+    use crate::jvm::vm_and_activity;
 
     fn cleared<T>(env: &mut AttachGuard<'_>, result: jni::errors::Result<T>) -> jni::errors::Result<T> {
         if env.exception_check().unwrap_or(false) {

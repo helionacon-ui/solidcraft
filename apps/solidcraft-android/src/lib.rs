@@ -20,6 +20,7 @@ pub mod adaptive;
 pub mod chooser;
 pub mod crash;
 pub mod gestures;
+pub mod jvm;
 pub mod shell;
 pub mod storage;
 pub mod system_picker;
@@ -221,6 +222,8 @@ mod android {
     #[allow(unsafe_code)]
     #[unsafe(no_mangle)]
     fn android_main(app: AndroidApp) {
+        // The activity itself (ndk_context only has the application): every Java call needs it.
+        crate::jvm::set(app.vm_as_ptr(), app.activity_as_ptr());
         android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("SolidCraft"));
         // A crash leaves a line in the log and in Android/data/<app id>/files/crash.txt.
         crate::crash::install(app.external_data_path());

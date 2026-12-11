@@ -46,19 +46,9 @@ pub fn pick(kind: Kind, extensions: &[String], name: Option<&str>) -> Result<Rec
 #[cfg(target_os = "android")]
 mod android {
     use jni::objects::{JObject, JObjectArray, JString, JValue};
-    use jni::{AttachGuard, JavaVM};
+    use jni::AttachGuard;
 
-    fn vm_and_activity() -> jni::errors::Result<(JavaVM, JObject<'static>)> {
-        let context = ndk_context::android_context();
-        #[allow(unsafe_code)]
-        // SAFETY: android-activity filled ndk_context with this process's JavaVM before android_main.
-        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }?;
-        #[allow(unsafe_code)]
-        // SAFETY: the context is the activity, a global reference android-activity keeps alive
-        // for the whole run, usable from any attached thread.
-        let activity = unsafe { JObject::from_raw(context.context().cast()) };
-        Ok((vm, activity))
-    }
+    use crate::jvm::vm_and_activity;
 
     fn cleared<T>(env: &mut AttachGuard<'_>, result: jni::errors::Result<T>) -> jni::errors::Result<T> {
         if env.exception_check().unwrap_or(false) {

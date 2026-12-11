@@ -52,25 +52,14 @@ pub fn language() -> String {
 #[cfg(target_os = "android")]
 mod android {
     use jni::objects::{JObject, JString, JValue};
-    use jni::{AttachGuard, JavaVM};
+    use jni::AttachGuard;
 
     /// Android 11: the version with All files access.
     const ANDROID_11: i32 = 30;
     /// Android 13: photos, videos and audio have permissions of their own.
     const ANDROID_13: i32 = 33;
 
-    /// The JavaVM and the activity android-activity hands over.
-    fn vm_and_activity() -> jni::errors::Result<(JavaVM, JObject<'static>)> {
-        let context = ndk_context::android_context();
-        #[allow(unsafe_code)]
-        // SAFETY: android-activity filled ndk_context with this process's JavaVM before android_main.
-        let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }?;
-        #[allow(unsafe_code)]
-        // SAFETY: the context is the NativeActivity, a global reference android-activity keeps alive
-        // for the whole run.
-        let activity = unsafe { JObject::from_raw(context.context().cast()) };
-        Ok((vm, activity))
-    }
+    use crate::jvm::vm_and_activity;
 
     /// Runs `f`, and clears a Java exception it left, so the next call can still run.
     fn guarded<T>(env: &mut AttachGuard<'_>, f: impl FnOnce(&mut AttachGuard<'_>) -> jni::errors::Result<T>) -> jni::errors::Result<T> {

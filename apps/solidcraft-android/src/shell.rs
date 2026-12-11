@@ -100,6 +100,7 @@ impl<A: eframe::App> AndroidShell<A> {
                 FromActivity::Backspace => raw.events.extend(key(egui::Key::Backspace)),
                 FromActivity::Enter => raw.events.extend(key(egui::Key::Enter)),
                 FromActivity::Open(path) => opened.push(path),
+                FromActivity::TestPick => test_pick(),
                 FromActivity::NotWrittenBack(name) => self.notice = Some((name, std::time::Instant::now())),
             }
         }
@@ -179,6 +180,27 @@ impl<A> AndroidShell<A> {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| ui.colored_label(ui.visuals().warn_fg_color, text));
             });
+    }
+}
+
+/// The emulator test's pick: the system picker is opened as the app's Open opens it, and what
+/// comes back is logged with each file's size, which shows the app can read it.
+fn test_pick() {
+    match crate::system_picker::pick(crate::system_picker::Kind::Files, &[], None) {
+        Err(why) => log::error!("TEST pick failed: {why}"),
+        Ok(answer) => {
+            log::info!("TEST pick: the system picker was asked to open");
+            let _ = std::thread::Builder::new().name("test-pick".into()).spawn(move || {
+                let paths = answer.recv().unwrap_or_default();
+                log::info!("TEST picked {} file(s)", paths.len());
+                for path in paths {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => log::info!("TEST read {} bytes from {}", bytes.len(), path.display()),
+                        Err(e) => log::error!("TEST can't read {}: {e}", path.display()),
+                    }
+                }
+            });
+        }
     }
 }
 

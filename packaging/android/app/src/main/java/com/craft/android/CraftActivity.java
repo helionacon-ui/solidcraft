@@ -166,6 +166,8 @@ public class CraftActivity extends NativeActivity {
     /** A file another app asked this one to open (VIEW, or SEND with one stream). */
     private void opened(final Intent intent) {
         if (intent == null) return;
+        // The emulator test (packaging/android/emulator-test.sh) asks the app to open its picker.
+        if (intent.getBooleanExtra("craft.test.pick", false)) emit("P");
         String action = intent.getAction();
         Uri found = null;
         if (Intent.ACTION_VIEW.equals(action)) found = intent.getData();

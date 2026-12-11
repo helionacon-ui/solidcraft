@@ -38,7 +38,7 @@ jobs:
           tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 20 --json tagName --jq '[.[] | select(.tagName | startswith("android-"))][0].tagName')"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*-android-x86_64.apk' --dir apk
           ls -la apk
-          sudo apt-get update && sudo apt-get install -y imagemagick
+          (sudo apt-get update || true) && sudo apt-get install -y imagemagick
       - name: KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

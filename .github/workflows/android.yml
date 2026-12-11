@@ -59,7 +59,8 @@ jobs:
           echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_DEBUG=false" >> "$GITHUB_ENV"
       - name: Build tools
-        run: sudo apt-get update && sudo apt-get install -y imagemagick cmake ninja-build
+        # A third-party package list on the runner sometimes refuses; Ubuntu's own lists are enough.
+        run: (sudo apt-get update || true) && sudo apt-get install -y imagemagick cmake ninja-build
       - name: NDK
         run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
       - name: Build

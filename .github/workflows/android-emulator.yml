@@ -61,4 +61,4 @@ jobs:
           target: google_apis
           profile: ${{ inputs.profile || 'pixel_tablet' }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: ONLY_TAPS="${{ inputs.only_taps || (github.event_name == 'push' && '1') || '' }}" PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft
+          script: SHOT_WIDTH=1000 ONLY_TAPS="${{ inputs.only_taps || (github.event_name == 'push' && '1') || '' }}" PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft

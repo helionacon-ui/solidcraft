@@ -9,7 +9,7 @@ activity="$pkg/com.craft.android.CraftActivity"
 
 shot() {
     adb exec-out screencap -p > /tmp/shot.png
-    convert /tmp/shot.png -resize 400x -colors 48 /tmp/shot-small.png
+    convert /tmp/shot.png -resize "${SHOT_WIDTH:-400}x" -colors 64 /tmp/shot-small.png
     echo "SHOT-BEGIN $1"; base64 -w0 /tmp/shot-small.png; echo; echo "SHOT-END $1"
 }
 front() { adb shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity|ResumedActivity" | head -3; }

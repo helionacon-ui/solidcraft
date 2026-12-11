@@ -269,9 +269,12 @@ mod android {
     /// Android sets neither HOME nor the XDG folders the settings, plugins and caches are found
     /// from: HOME is the shared storage, the XDG folders the app's private storage.
     fn set_folders(private: Option<&std::path::Path>) {
-        let mut vars = vec![("HOME", std::path::PathBuf::from(crate::storage::SHARED_STORAGE))];
+        // HOME too is private: recovery, autosave and whatever else the app keeps under it must be
+        // writable with no permission. Files are reached through Android's picker, not by path.
+        let mut vars = Vec::new();
         if let Some(private) = private {
-            vars.extend([("XDG_DATA_HOME", private.join("data")), ("XDG_CONFIG_HOME", private.join("config")), ("XDG_CACHE_HOME", private.join("cache"))]);
+            vars.extend([("HOME", private.to_path_buf()),
+                ("XDG_DATA_HOME", private.join("data")), ("XDG_CONFIG_HOME", private.join("config")), ("XDG_CACHE_HOME", private.join("cache"))]);
         }
         for (key, path) in vars {
             let _ = std::fs::create_dir_all(&path);

@@ -37,6 +37,9 @@ pub struct AndroidShell<A> {
     asked: bool,
     /// Where files another app opens with this one go ("Open with"); dropped when unset.
     pub on_open: Option<Box<dyn FnMut(Vec<std::path::PathBuf>)>>,
+    /// What the emulator test's request does: the app's own Open command where the app sets it,
+    /// else the picker is opened directly.
+    pub on_test: Option<Box<dyn FnMut(&mut A, &egui::Context)>>,
     /// A document whose saved copy couldn't be written back, and when that was heard.
     notice: Option<(String, std::time::Instant)>,
 }
@@ -53,6 +56,7 @@ impl<A: eframe::App> AndroidShell<A> {
             files: (true, None),
             asked: false,
             on_open: None,
+            on_test: None,
             notice: None,
         }
     }
@@ -88,7 +92,7 @@ impl<A: eframe::App> AndroidShell<A> {
     }
 
     /// Typed text and opened files from the activity, as this frame's input.
-    fn activity_input(&mut self, raw: &mut egui::RawInput) {
+    fn activity_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         use crate::activity::FromActivity;
         let key = |key| {
             [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE })
@@ -100,7 +104,10 @@ impl<A: eframe::App> AndroidShell<A> {
                 FromActivity::Backspace => raw.events.extend(key(egui::Key::Backspace)),
                 FromActivity::Enter => raw.events.extend(key(egui::Key::Enter)),
                 FromActivity::Open(path) => opened.push(path),
-                FromActivity::TestPick => test_pick(),
+                FromActivity::TestPick => match &mut self.on_test {
+                    Some(test) => test(&mut self.app, ctx),
+                    None => test_pick(),
+                },
                 FromActivity::NotWrittenBack(name) => self.notice = Some((name, std::time::Instant::now())),
             }
         }
@@ -247,7 +254,7 @@ impl<A: eframe::App> eframe::App for AndroidShell<A> {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.gestures.translate(raw_input);
         back_is_escape(raw_input);
-        self.activity_input(raw_input);
+        self.activity_input(ctx, raw_input);
         self.app.raw_input_hook(ctx, raw_input);
     }
 

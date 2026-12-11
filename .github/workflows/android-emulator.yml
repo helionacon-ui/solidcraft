@@ -3,6 +3,10 @@ name: Android emulator
 # Installs the latest Android build (the android-<version> release's x86_64 APK) in an emulator and
 # runs packaging/android/emulator-test.sh: start, open the file picker, choose a file, read it.
 on:
+  # A change to the taps runs them (and registers the workflow for manual runs).
+  push:
+    branches: [android]
+    paths: ['packaging/android/emulator-taps.txt']
   # After each Android build, on the APK it published.
   workflow_run:
     workflows: [Android]
@@ -55,6 +59,6 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          profile: ${{ inputs.profile || 'pixel_6' }}
+          profile: ${{ inputs.profile || 'pixel_tablet' }}
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: ONLY_TAPS="${{ inputs.only_taps }}" PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft
+          script: ONLY_TAPS="${{ inputs.only_taps || (github.event_name == 'push' && '1') || '' }}" PRE_TAPS="${{ inputs.pre }}" POST_TAPS="${{ inputs.post }}" UI_TAPS="${{ inputs.taps }}" bash packaging/android/emulator-test.sh apk/*-android-x86_64.apk io.tangencylabs.solidcraft SolidCraft

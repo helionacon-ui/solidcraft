@@ -89,7 +89,7 @@ public class CraftActivity extends NativeActivity {
         }
     }
 
-    private void post(String event) {
+    private void emit(String event) {
         synchronized (events) {
             events.add(event);
         }
@@ -143,20 +143,20 @@ public class CraftActivity extends NativeActivity {
                     for (int i = 0; i < text.length(); i++) {
                         char c = text.charAt(i);
                         if (c == '\n') {
-                            if (run.length() > 0) post("T" + run);
+                            if (run.length() > 0) emit("T" + run);
                             run.setLength(0);
-                            post("E");
+                            emit("E");
                         } else {
                             run.append(c);
                         }
                     }
-                    if (run.length() > 0) post("T" + run);
+                    if (run.length() > 0) emit("T" + run);
                     return true;
                 }
 
                 @Override
                 public boolean deleteSurroundingText(int before, int after) {
-                    for (int i = 0; i < Math.max(before, 1); i++) post("B");
+                    for (int i = 0; i < Math.max(before, 1); i++) emit("B");
                     return true;
                 }
             };
@@ -175,7 +175,7 @@ public class CraftActivity extends NativeActivity {
         new Thread(() -> {
             String path = realPath(uri);
             if (path == null || !new File(path).canRead()) path = copyToCache(uri);
-            if (path != null) post("O" + path);
+            if (path != null) emit("O" + path);
         }, "open-with").start();
     }
 
@@ -321,7 +321,7 @@ public class CraftActivity extends NativeActivity {
                     byte[] buffer = new byte[1 << 16];
                     for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
                 } catch (Exception e) {
-                    post("W" + name); // The app is told the document could not be written back.
+                    emit("W" + name); // The app is told the document could not be written back.
                 }
             }
         };

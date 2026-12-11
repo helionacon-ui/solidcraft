@@ -44,7 +44,13 @@ if [[ -z "${ANDROID_KEYSTORE_FILE:-}" ]]; then
 fi
 gradle_task="assembleRelease"
 [[ "$profile" != "release" ]] && gradle_task="assembleDebug"
-(cd "$here" && gradle --no-daemon -PlauncherVersion="$version" -PbuildNumber="$build" ":app:$gradle_task")
+# The download of Gradle's own plugins is retried: the repositories sometimes refuse a runner.
+for attempt in 1 2 3; do
+    if (cd "$here" && gradle --no-daemon -PlauncherVersion="$version" -PbuildNumber="$build" ":app:$gradle_task"); then break; fi
+    [[ "$attempt" == 3 ]] && { echo "Gradle failed three times" >&2; exit 1; }
+    echo "Gradle failed (attempt $attempt); trying again in a minute" >&2
+    sleep 60
+done
 
 # 4. Named as SolidCraft's other release files.
 mkdir -p "$dist"
